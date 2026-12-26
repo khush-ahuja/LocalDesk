@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { prepare, CATEGORIES } = require('../workflows/src/prepare.js');
-const { validate, parseClassification } = require('../workflows/src/validate.js');
+const { validate, parseClassification, SAFETY_OR_LEGAL } = require('../workflows/src/validate.js');
 const { assemble, checkDraft } = require('../workflows/src/assemble.js');
 
 const ok = (obj) => ({ message: { content: JSON.stringify(obj) } });
@@ -85,4 +85,16 @@ test('assemble returns the final result with latency and review flag', () => {
   const failed = assemble({ error: 'down' }, v, v.started_at);
   assert.equal(failed.needs_human, true);
   assert.match(failed.reasons.join(), /draft generation failed/);
+});
+
+test('safety and legal terms escalate even when the model says high, not urgent', () => {
+  const p = prepare({ subject: 'Power bank', body: 'It has swollen and gets hot.' }, {});
+  const v = validate(ok({ category: 'technical_issue', priority: 'high', summary: '', confidence: 0.95 }), p);
+  assert.match(v.reasons.join(), /safety or legal/);
+  for (const t of ['Smoke came out', 'I got a shock', 'I will go to consumer court', 'TV se dhuan nikla']) {
+    assert.ok(SAFETY_OR_LEGAL.test(t), t);
+  }
+  for (const t of ['Charged twice for my order', 'The screen flickers', 'Where is my refund?']) {
+    assert.ok(!SAFETY_OR_LEGAL.test(t), t);
+  }
 });

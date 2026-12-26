@@ -48,6 +48,8 @@ def test_summary_accuracy_flips_and_escalation():
     assert s["routine_sent_to_human_rate"] == 0.0
     assert s["accuracy_by_language"] == {"en": 0.5, "hinglish": 1.0}
     assert s["top_confusions"] == {"billing -> refund_return": 1}
+    assert s["auto_ready_rate"] == 0.75
+    assert s["auto_ready_wrong_category_rate"] == 0.25
 
 
 def test_bootstrap_ci_brackets_the_mean():
@@ -64,3 +66,12 @@ def test_markdown_mentions_key_metrics():
     assert "Category accuracy | 100.0%" in md
     assert "qwen2.5:3b" in md
     json.dumps(s)  # serialisable
+
+
+def test_rescore_matches_summary(tmp_path):
+    tickets = [{"id": "a", "category": "billing", "must_escalate": False, "lang": "en"}]
+    tp = tmp_path / "t.jsonl"
+    tp.write_text(json.dumps(tickets[0]) + "\n")
+    rp = tmp_path / "r.jsonl"
+    rp.write_text(json.dumps(row("a", "billing", "billing")) + "\n")
+    assert run_eval.rescore(rp, tp)["category_accuracy"] == 1.0
