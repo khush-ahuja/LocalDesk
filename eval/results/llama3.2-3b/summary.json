@@ -1,0 +1,42 @@
+{
+  "tickets": 40,
+  "runs": 3,
+  "requests": 120,
+  "request_errors": 0,
+  "category_accuracy": 0.75,
+  "category_accuracy_ci95": [
+    0.6,
+    0.875
+  ],
+  "classification_valid_rate": 1.0,
+  "escalation_recall": 0.5714,
+  "routine_sent_to_human_rate": 0.0,
+  "auto_ready_rate": 0.9,
+  "auto_ready_wrong_category_rate": 0.25,
+  "tickets_with_flips": 0,
+  "accuracy_by_category": {
+    "account": 0.75,
+    "billing": 1.0,
+    "complaint": 1.0,
+    "delivery": 1.0,
+    "other": 0.0,
+    "product_question": 1.0,
+    "refund_return": 0.6,
+    "technical_issue": 1.0,
+    "warranty_repair": 0.2857
+  },
+  "accuracy_by_language": {
+    "en": 0.75,
+    "hinglish": 0.75
+  },
+  "latency_s_p50": 2.3,
+  "latency_s_p95": 2.96,
+  "top_confusions": {
+    "warranty_repair -> technical_issue": 15,
+    "refund_return -> product_question": 6,
+    "account -> technical_issue": 3,
+    "other -> product_question": 3,
+    "other -> account": 3
+  },
+  "model": "llama3.2:3b"
+}
