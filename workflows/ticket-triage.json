@@ -1,0 +1,194 @@
+{
+  "name": "LocalDesk - ticket triage",
+  "id": "localdeskTriage01",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "triage",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "node-webhook",
+      "name": "Ticket in",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        300
+      ],
+      "webhookId": "5f0c7d2e-4b8a-4f61-9d3e-2a6b1c0d9e11"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// n8n Code node \"Prepare\" (mode: run once for each item).\n// Validates the incoming ticket and builds the classification request for Ollama.\n\nconst CATEGORIES = [\n  'billing',\n  'refund_return',\n  'delivery',\n  'technical_issue',\n  'warranty_repair',\n  'account',\n  'product_question',\n  'complaint',\n  'other',\n];\nconst PRIORITIES = ['low', 'normal', 'high', 'urgent'];\nconst MAX_CHARS = 4000;\n\nfunction prepare(raw, env) {\n  const body = raw && typeof raw === 'object' ? raw : {};\n  const subject = String(body.subject || '').trim().slice(0, 200);\n  const text = String(body.body || body.text || '').trim().slice(0, MAX_CHARS);\n  const errors = [];\n  if (!text && !subject) errors.push('ticket needs a subject or body');\n\n  // a request may name the model (used by the eval to compare models); otherwise env, then default\n  const requested = typeof body.model === 'string' && /^[\\w.:/-]{1,80}$/.test(body.model) ? body.model : '';\n  const model = requested || (env && env.OLLAMA_MODEL) || 'qwen2.5:3b';\n  const ollamaUrl = ((env && env.OLLAMA_URL) || 'http://ollama:11434').replace(/\\/+$/, '');\n\n  const system = [\n    'You triage customer support tickets for an electronics store.',\n    'Return JSON only, matching the schema.',\n    `category: one of ${CATEGORIES.join(', ')}.`,\n    `priority: one of ${PRIORITIES.join(', ')}. Use urgent for safety risks (smoke, fire, swelling battery, electric shock) or legal threats; high for a customer blocked from using a paid product or charged twice.`,\n    'summary: one sentence, under 25 words, in English.',\n    'confidence: a number from 0 to 1 for how sure you are of the category.',\n    'Tickets may be in English or Hinglish. Classify by the main request.',\n  ].join('\\n');\n\n  const classifyRequest = {\n    model,\n    stream: false,\n    options: { temperature: 0 },\n    format: {\n      type: 'object',\n      properties: {\n        category: { type: 'string', enum: CATEGORIES },\n        priority: { type: 'string', enum: PRIORITIES },\n        summary: { type: 'string' },\n        confidence: { type: 'number' },\n      },\n      required: ['category', 'priority', 'summary', 'confidence'],\n    },\n    messages: [\n      { role: 'system', content: system },\n      { role: 'user', content: `Subject: ${subject || '(none)'}\\n\\n${text}` },\n    ],\n  };\n\n  return {\n    ticket: { id: body.id || null, subject, body: text },\n    input_errors: errors,\n    model,\n    ollama_url: ollamaUrl,\n    classify_request: classifyRequest,\n    started_at: Date.now(),\n  };\n}\n\nif (typeof module !== 'undefined') {\n  module.exports = { prepare, CATEGORIES, PRIORITIES };\n}\n\n// --- n8n entry point ---\nif (typeof $json !== 'undefined') {\n  let env = {};\n  try {\n    env = { OLLAMA_MODEL: $env.OLLAMA_MODEL, OLLAMA_URL: $env.OLLAMA_URL };\n  } catch (e) {\n    // env access blocked: fall back to defaults (http://ollama:11434, qwen2.5:3b)\n  }\n  return { json: prepare($json.body, env) };\n}\n"
+      },
+      "id": "node-prepare",
+      "name": "Prepare",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.ollama_url }}/api/chat",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.classify_request) }}",
+        "options": {
+          "timeout": 180000
+        }
+      },
+      "id": "node-classify-(ollama)",
+      "name": "Classify (Ollama)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        300
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// n8n Code node \"Validate\" (mode: run once for each item).\n// Parses the model's classification, enforces the schema, decides whether a\n// human must review, and builds the draft-reply request grounded in the\n// knowledge base.\n\nconst CATEGORIES = [\n  'billing', 'refund_return', 'delivery', 'technical_issue', 'warranty_repair',\n  'account', 'product_question', 'complaint', 'other',\n];\nconst PRIORITIES = ['low', 'normal', 'high', 'urgent'];\nconst MIN_CONFIDENCE = 0.6;\nconst ALWAYS_HUMAN = new Set(['complaint', 'other']);\n\n// Policy snippets the draft may rely on. Fictional store, illustrative policy.\nconst KNOWLEDGE_BASE = {\n  billing: 'Duplicate or wrong charges are refunded to the original payment method within 5-7 working days after verification. Invoices can be downloaded from Orders > Invoice.',\n  refund_return: 'Unused items can be returned within 10 days of delivery. Refunds go to the original payment method within 5-7 working days after the item passes inspection.',\n  delivery: 'Orders ship within 2 working days. Tracking is under Orders > Track. If tracking has not moved for 5 days, we open a courier investigation.',\n  technical_issue: 'Basic steps: restart the device, update to the latest software, and reset network settings. If the issue persists, share the model number and a photo or video of the problem.',\n  warranty_repair: 'Products carry a 1-year manufacturer warranty from the invoice date. Repairs are booked at the nearest service centre; physical or liquid damage is not covered.',\n  account: 'Password resets are done from the login page via \"Forgot password\". For a changed phone number or email, we verify identity before updating the account.',\n  product_question: 'Specifications, compatibility and in-box contents are listed on each product page. We can confirm details if the customer shares the model number.',\n  complaint: 'Acknowledge the problem, apologise, and confirm that a team lead will review the case.',\n  other: 'Acknowledge the message and confirm that the team will review it.',\n};\n\nfunction parseClassification(response) {\n  if (!response || response.error) {\n    return { ok: false, reason: 'model call failed' };\n  }\n  const content = response.message && response.message.content;\n  if (typeof content !== 'string' || !content.trim()) {\n    return { ok: false, reason: 'empty model output' };\n  }\n  let data;\n  try {\n    data = JSON.parse(content);\n  } catch (e) {\n    return { ok: false, reason: 'model output was not valid JSON' };\n  }\n  const problems = [];\n  if (!CATEGORIES.includes(data.category)) problems.push('unknown category');\n  if (!PRIORITIES.includes(data.priority)) problems.push('unknown priority');\n  const confidence = Number(data.confidence);\n  if (!Number.isFinite(confidence)) problems.push('confidence missing');\n  if (problems.length) return { ok: false, reason: problems.join(', ') };\n  return {\n    ok: true,\n    category: data.category,\n    priority: data.priority,\n    summary: String(data.summary || '').slice(0, 300),\n    confidence: Math.max(0, Math.min(1, confidence)),\n  };\n}\n\nfunction validate(response, prepared) {\n  const parsed = parseClassification(response);\n  const reasons = [];\n  let category = 'other';\n  let priority = 'normal';\n  let summary = '';\n  let confidence = 0;\n\n  if (prepared.input_errors && prepared.input_errors.length) {\n    reasons.push(...prepared.input_errors);\n  }\n  if (parsed.ok) {\n    ({ category, priority, summary, confidence } = parsed);\n    if (confidence < MIN_CONFIDENCE) reasons.push(`low confidence (${confidence.toFixed(2)})`);\n    if (priority === 'urgent') reasons.push('urgent priority');\n    if (ALWAYS_HUMAN.has(category)) reasons.push(`category \"${category}\" always goes to a person`);\n  } else {\n    reasons.push(`classification fallback: ${parsed.reason}`);\n  }\n\n  const policy = KNOWLEDGE_BASE[category];\n  const draftRequest = {\n    model: prepared.model,\n    stream: false,\n    options: { temperature: 0.2 },\n    messages: [\n      {\n        role: 'system',\n        content: [\n          'You draft a reply for a human support agent to review and send.',\n          'Use only the policy below. Do not promise refunds, replacements, dates or amounts the policy does not state.',\n          'If information is missing, ask for it. Keep it under 120 words, polite and plain. Reply in English.',\n          `Policy: ${policy}`,\n        ].join('\\n'),\n      },\n      {\n        role: 'user',\n        content: `Subject: ${prepared.ticket.subject || '(none)'}\\n\\n${prepared.ticket.body}`,\n      },\n    ],\n  };\n\n  return {\n    ticket: prepared.ticket,\n    model: prepared.model,\n    ollama_url: prepared.ollama_url,\n    started_at: prepared.started_at,\n    category,\n    priority,\n    summary,\n    confidence,\n    classification_ok: parsed.ok,\n    reasons,\n    policy_used: category,\n    draft_request: draftRequest,\n  };\n}\n\nif (typeof module !== 'undefined') {\n  module.exports = { validate, parseClassification, KNOWLEDGE_BASE, MIN_CONFIDENCE };\n}\n\n// --- n8n entry point ---\nif (typeof $json !== 'undefined') {\n  return { json: validate($json, $('Prepare').item.json) };\n}\n"
+      },
+      "id": "node-validate",
+      "name": "Validate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.ollama_url }}/api/chat",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.draft_request) }}",
+        "options": {
+          "timeout": 180000
+        }
+      },
+      "id": "node-draft-reply-(ollama)",
+      "name": "Draft reply (Ollama)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        300
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// n8n Code node \"Assemble\" (mode: run once for each item).\n// Checks the draft and returns the final triage result to the caller.\n\nconst MONEY = /(?:₹|rs\\.?|inr|\\$|usd)\\s?\\d|\\d+\\s?(?:rupees|dollars)/i;\nconst PROMISE = /\\b(?:we will|we'll|i will|i'll)\\s+(?:refund|replace|send you a new)\\b/i;\n\nfunction checkDraft(draft) {\n  const problems = [];\n  const text = String(draft || '').trim();\n  if (!text) problems.push('empty draft');\n  if (MONEY.test(text)) problems.push('draft mentions an amount of money');\n  if (PROMISE.test(text)) problems.push('draft promises a refund or replacement');\n  return { text, problems };\n}\n\nfunction assemble(response, validated, now) {\n  const reasons = [...validated.reasons];\n  let draft = '';\n  if (!response || response.error) {\n    reasons.push('draft generation failed');\n  } else {\n    const checked = checkDraft(response.message && response.message.content);\n    draft = checked.text;\n    reasons.push(...checked.problems);\n  }\n  return {\n    ticket_id: validated.ticket.id,\n    category: validated.category,\n    priority: validated.priority,\n    summary: validated.summary,\n    confidence: validated.confidence,\n    classification_ok: validated.classification_ok,\n    needs_human: reasons.length > 0,\n    reasons,\n    draft_reply: draft,\n    policy_used: validated.policy_used,\n    model: validated.model,\n    latency_ms: (now || Date.now()) - validated.started_at,\n  };\n}\n\nif (typeof module !== 'undefined') {\n  module.exports = { assemble, checkDraft };\n}\n\n// --- n8n entry point ---\nif (typeof $json !== 'undefined') {\n  return { json: assemble($json, $('Validate').item.json) };\n}\n"
+      },
+      "id": "node-assemble",
+      "name": "Assemble",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "firstIncomingItem",
+        "options": {}
+      },
+      "id": "node-respond",
+      "name": "Triage result",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1320,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Ticket in": {
+      "main": [
+        [
+          {
+            "node": "Prepare",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare": {
+      "main": [
+        [
+          {
+            "node": "Classify (Ollama)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify (Ollama)": {
+      "main": [
+        [
+          {
+            "node": "Validate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate": {
+      "main": [
+        [
+          {
+            "node": "Draft reply (Ollama)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Draft reply (Ollama)": {
+      "main": [
+        [
+          {
+            "node": "Assemble",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Assemble": {
+      "main": [
+        [
+          {
+            "node": "Triage result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false,
+  "pinData": {}
+}
