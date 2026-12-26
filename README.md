@@ -38,7 +38,8 @@ The model only proposes a category, a priority and a draft. Code then enforces t
 |---|---|
 | Output is not valid JSON, or has an unknown category or priority | Falls back to `other` and goes to a person |
 | Confidence below 0.6 | Goes to a person |
-| `urgent` priority (smoke, swelling battery, shock, legal threat) | Goes to a person |
+| `urgent` priority | Goes to a person |
+| Ticket mentions smoke, fire, a shock, a swollen battery or a legal threat | Goes to a person, whatever the model says |
 | Category `complaint` or `other` | Always goes to a person |
 | Draft mentions an amount of money, or promises a refund or replacement | Flagged and goes to a person |
 | Ollama is down or times out | Still returns a response, flagged for a person |
@@ -70,11 +71,33 @@ python eval/run_eval.py --model llama3.2:3b      # compare another model
 
 It reports category accuracy with a bootstrap 95% CI over tickets, how often the model's output passed validation, the share of must-escalate tickets that reached a person, how many routine tickets were sent to a person anyway, tickets whose answer changed between runs, and p50/p95 latency. [`run_eval_colab.ipynb`](run_eval_colab.ipynb) runs the whole stack plus the eval on a free Colab GPU.
 
+## Results
+
+Three local models through the full stack (n8n webhook, two Ollama calls each, all checks), on a Colab T4 GPU, 40 tickets × 3 runs. Logs and summaries are in [`eval/results/`](eval/results/).
+
+| Model | Category accuracy (95% CI) | Safety/legal tickets that reached a person | Auto-ready but wrong category | Latency p50 |
+|---|---|---|---|---|
+| qwen2.5:3b | 75.0% (62.5–87.5%) | 85.7% | 12.5% | 1.35 s |
+| llama3.2:3b | 75.0% (60.0–87.5%) | 57.1% | 25.0% | 2.30 s |
+| qwen2.5:7b | 75.0% (60.0–87.5%) | 71.4% | 17.5% | 3.41 s |
+
+All three returned schema-valid JSON on every request, and no ticket changed category between runs.
+
+What the averages hide:
+
+- **Same accuracy, different risk.** llama3.2:3b never used the `urgent` priority. It marked a swollen power bank, smoke from an iron and an electric shock as `high`, so all three went out as auto-ready drafts.
+- **The confidence threshold never fired.** No model reported a confidence below 0.6 on any of the 360 requests, including the ones it got wrong. A model's self-reported confidence is not a safety signal here.
+- **The 7B model bought nothing.** Same accuracy as the 3B models at about 2.5x the latency of qwen2.5:3b.
+- **The common mistake is a boundary, not noise.** Every model sent some warranty claims ("screen flickering after 3 months") to `technical_issue`.
+- **The draft check did its job.** It flagged 5 (qwen2.5:3b) and 6 (qwen2.5:7b) drafts that promised a refund or replacement the policy does not state.
+
+**Fix: let code, not the model, decide safety.** After these results, a rule in [`validate.js`](workflows/src/validate.js) now sends any ticket mentioning smoke, fire, sparks, a shock, a swollen or overheating battery, or a legal threat (English and common Hinglish) to a person, whatever priority the model picks. Recomputed on the same logs with [`eval/rescore_with_rule.js`](eval/rescore_with_rule.js), safety/legal tickets that reach a person go to 100% for llama3.2:3b and stay at 85.7% for both Qwen models. Their remaining miss is an angry Hinglish complaint they read as a technical issue. The rule matched no routine ticket. It was written after seeing this eval and checked on the same 40 tickets, so treat it as a fix, not an independent measurement.
+
 ## Tests
 
 ```bash
-node --test tests/*.test.js      # 11 unit tests for the Code node logic
-pytest -q tests/test_eval.py      # 4 tests for the eval scoring
+node --test tests/*.test.js      # 12 unit tests for the Code node logic
+pytest -q tests/test_eval.py      # 5 tests for the eval scoring
 sh tests/e2e.sh                   # 8 end-to-end checks through a real n8n
 ```
 
