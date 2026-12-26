@@ -88,6 +88,7 @@ def summarise(tickets, results, runs):
         if r["predicted"] != r["category"]:
             confusions[f"{r['category']} -> {r['predicted']}"] += 1
 
+    auto = [r for r in results if not r["needs_human"]]
     accuracy = statistics.mean(per_ticket_acc) if per_ticket_acc else 0.0
     lo, hi = bootstrap_ci(per_ticket_acc)
     return {
@@ -106,6 +107,10 @@ def summarise(tickets, results, runs):
         "routine_sent_to_human_rate": round(
             sum(1 for r in routine if r["needs_human"]) / len(routine), 4
         ) if routine else None,
+        "auto_ready_rate": round(len(auto) / len(results), 4) if results else 0.0,
+        "auto_ready_wrong_category_rate": round(
+            sum(1 for r in auto if r["predicted"] != r["category"]) / len(results), 4
+        ) if results else 0.0,
         "tickets_with_flips": flips,
         "accuracy_by_category": {k: round(statistics.mean(v), 4) for k, v in sorted(per_cat.items())},
         "accuracy_by_language": {k: round(statistics.mean(v), 4) for k, v in sorted(per_lang.items())},
@@ -132,6 +137,8 @@ def to_markdown(s, model):
     if s["routine_sent_to_human_rate"] is not None:
         lines.append(f"| Routine tickets sent to a person | {s['routine_sent_to_human_rate']:.1%} |")
     lines += [
+        f"| Auto-ready (no person needed) | {s['auto_ready_rate']:.1%} |",
+        f"| Auto-ready but wrong category | {s['auto_ready_wrong_category_rate']:.1%} |",
         f"| Tickets whose category changed between runs | {s['tickets_with_flips']} |",
         f"| Latency p50 / p95 | {s['latency_s_p50']} s / {s['latency_s_p95']} s |",
         "",
@@ -141,6 +148,15 @@ def to_markdown(s, model):
     if s["top_confusions"]:
         lines += ["", "Most common mistakes: " + "; ".join(f"{k} ({v})" for k, v in s["top_confusions"].items())]
     return "\n".join(lines) + "\n"
+
+
+def rescore(results_path, tickets_path):
+    """Recompute the summary from an existing results.jsonl (no requests)."""
+    tickets = load_tickets(tickets_path)
+    with open(results_path, encoding="utf-8") as f:
+        results = [json.loads(line) for line in f if line.strip()]
+    runs = len({r["run"] for r in results})
+    return summarise(tickets, results, runs)
 
 
 def main(argv=None):
