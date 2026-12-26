@@ -1,0 +1,44 @@
+{
+  "tickets": 40,
+  "runs": 3,
+  "requests": 120,
+  "request_errors": 0,
+  "category_accuracy": 0.75,
+  "category_accuracy_ci95": [
+    0.625,
+    0.875
+  ],
+  "classification_valid_rate": 1.0,
+  "escalation_recall": 0.8571,
+  "routine_sent_to_human_rate": 0.1515,
+  "auto_ready_rate": 0.725,
+  "auto_ready_wrong_category_rate": 0.125,
+  "tickets_with_flips": 0,
+  "accuracy_by_category": {
+    "account": 1.0,
+    "billing": 1.0,
+    "complaint": 0.25,
+    "delivery": 1.0,
+    "other": 0.5,
+    "product_question": 0.8,
+    "refund_return": 0.8,
+    "technical_issue": 1.0,
+    "warranty_repair": 0.4286
+  },
+  "accuracy_by_language": {
+    "en": 0.7188,
+    "hinglish": 0.875
+  },
+  "latency_s_p50": 1.35,
+  "latency_s_p95": 1.69,
+  "top_confusions": {
+    "warranty_repair -> technical_issue": 12,
+    "complaint -> delivery": 3,
+    "complaint -> refund_return": 3,
+    "complaint -> technical_issue": 3,
+    "other -> technical_issue": 3,
+    "product_question -> billing": 3,
+    "refund_return -> technical_issue": 3
+  },
+  "model": "qwen2.5:3b"
+}
