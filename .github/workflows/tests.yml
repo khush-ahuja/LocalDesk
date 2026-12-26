@@ -15,6 +15,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Lint Python
+        run: |
+          pip install ruff
+          ruff check .
       - name: Code node unit tests
         run: node --test tests/*.test.js
       - name: Eval scoring tests
