@@ -75,23 +75,23 @@ It reports category accuracy with a bootstrap 95% CI over tickets, how often the
 
 Three local models through the full stack (n8n webhook, two Ollama calls each, all checks), on a Colab T4 GPU, 40 tickets × 3 runs. Logs and summaries are in [`eval/results/`](eval/results/).
 
-| Model | Category accuracy (95% CI) | Safety/legal tickets that reached a person | Auto-ready but wrong category | Latency p50 |
+| Model | Category accuracy (95% CI) | Must-escalate tickets that reached a person (of 7) | Auto-ready but wrong category | Latency p50 |
 |---|---|---|---|---|
-| qwen2.5:3b | 75.0% (62.5–87.5%) | 85.7% | 12.5% | 1.35 s |
-| llama3.2:3b | 75.0% (60.0–87.5%) | 57.1% | 25.0% | 2.30 s |
-| qwen2.5:7b | 75.0% (60.0–87.5%) | 71.4% | 17.5% | 3.41 s |
+| qwen2.5:3b | 75.0% (62.5–87.5%) | 6 (85.7%) | 12.5% | 1.35 s |
+| llama3.2:3b | 75.0% (60.0–87.5%) | 4 (57.1%) | 25.0% | 2.30 s |
+| qwen2.5:7b | 75.0% (60.0–87.5%) | 5 (71.4%) | 17.5% | 3.41 s |
 
-All three returned schema-valid JSON on every request, and no ticket changed category between runs.
+All three returned schema-valid JSON on every request. No ticket changed category between runs, which is expected: classification runs at temperature 0, so the 3 runs check that the stack is repeatable and do not add statistical evidence. The sample is 40 tickets, 7 of them must-escalate, so the escalation column moves 14 points per ticket.
 
 What the averages hide:
 
 - **Same accuracy, different risk.** llama3.2:3b never used the `urgent` priority. It marked a swollen power bank, smoke from an iron and an electric shock as `high`, so all three went out as auto-ready drafts.
 - **The confidence threshold never fired.** No model reported a confidence below 0.6 on any of the 360 requests, including the ones it got wrong. A model's self-reported confidence is not a safety signal here.
-- **The 7B model bought nothing.** Same accuracy as the 3B models at about 2.5x the latency of qwen2.5:3b.
+- **The 7B model bought nothing on this set.** Same accuracy as the 3B models at about 2.5x the latency of qwen2.5:3b.
 - **The common mistake is a boundary, not noise.** Every model sent some warranty claims ("screen flickering after 3 months") to `technical_issue`.
-- **The draft check did its job.** It flagged 5 (qwen2.5:3b) and 6 (qwen2.5:7b) drafts that promised a refund or replacement the policy does not state.
+- **Drafts commit too early.** The draft check flagged 11 drafts across 4 tickets (qwen2.5:3b and 7b) that said "we will refund". The store's policy does allow those refunds, but only after verification or inspection, so an automatic reply should not commit to one. The check is deliberately blunt: it flags any such promise, including ones a person would approve.
 
-**Fix: let code, not the model, decide safety.** After these results, a rule in [`validate.js`](workflows/src/validate.js) now sends any ticket mentioning smoke, fire, sparks, a shock, a swollen or overheating battery, or a legal threat (English and common Hinglish) to a person, whatever priority the model picks. Recomputed on the same logs with [`eval/rescore_with_rule.js`](eval/rescore_with_rule.js), safety/legal tickets that reach a person go to 100% for llama3.2:3b and stay at 85.7% for both Qwen models. Their remaining miss is an angry Hinglish complaint they read as a technical issue. The rule matched no routine ticket. It was written after seeing this eval and checked on the same 40 tickets, so treat it as a fix, not an independent measurement.
+**Fix: let code, not the model, decide safety.** After these results, a rule in [`validate.js`](workflows/src/validate.js) now sends any ticket mentioning smoke, fire, sparks, a shock, a swollen or overheating battery, or a legal threat (English and common Hinglish) to a person, whatever priority the model picks. Recomputed on the same logs with [`eval/rescore_with_rule.js`](eval/rescore_with_rule.js), must-escalate tickets that reach a person go from 57.1% to 100% for llama3.2:3b and from 71.4% to 85.7% for qwen2.5:7b, and stay at 85.7% for qwen2.5:3b. Their remaining miss is an angry Hinglish complaint they read as a technical issue. The rule matched no routine ticket. It was written after seeing this eval and checked on the same 40 tickets, so treat it as a fix, not an independent measurement.
 
 ## Tests
 
