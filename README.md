@@ -69,7 +69,7 @@ python eval/run_eval.py --runs 3                 # against the running stack
 python eval/run_eval.py --model llama3.2:3b      # compare another model
 ```
 
-It reports category accuracy with a bootstrap 95% CI over tickets, how often the model's output passed validation, the share of must-escalate tickets that reached a person, how many routine tickets were sent to a person anyway, tickets whose answer changed between runs, and p50/p95 latency. [`run_eval_colab.ipynb`](run_eval_colab.ipynb) runs the whole stack plus the eval on a free Colab GPU.
+It reports category accuracy with a bootstrap 95% CI over tickets, how often the model's output passed validation, the share of must-escalate tickets that reached a person, how many routine tickets were sent to a person anyway, tickets whose answer changed between runs, and p50/p95 latency. [`run_eval_colab.ipynb`](run_eval_colab.ipynb) runs the whole stack plus the eval on a Colab T4 GPU.
 
 ## Results
 
