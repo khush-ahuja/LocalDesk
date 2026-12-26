@@ -10,6 +10,10 @@ const CATEGORIES = [
 const PRIORITIES = ['low', 'normal', 'high', 'urgent'];
 const MIN_CONFIDENCE = 0.6;
 const ALWAYS_HUMAN = new Set(['complaint', 'other']);
+// Safety and legal terms escalate whatever the model says. Added after the eval
+// showed a 3B model marking smoke, a swollen battery and an electric shock as
+// "high" instead of "urgent". English plus common Hinglish words.
+const SAFETY_OR_LEGAL = /\b(?:smoke|smoking|fire|burn(?:ing|t)?|spark(?:s|ing)?|shock|swell(?:ing)?|swollen|explod(?:e|ed|ing)|overheat(?:ing|s)?|melt(?:ed|ing)?|consumer court|consumer forum|lawyer|legal (?:notice|action)|aag|dhuan|dhuaan|current laga)\b/i;
 
 // Policy snippets the draft may rely on. Fictional store, illustrative policy.
 const KNOWLEDGE_BASE = {
@@ -64,6 +68,8 @@ function validate(response, prepared) {
   if (prepared.input_errors && prepared.input_errors.length) {
     reasons.push(...prepared.input_errors);
   }
+  const text = `${prepared.ticket.subject} ${prepared.ticket.body}`;
+  if (SAFETY_OR_LEGAL.test(text)) reasons.push('safety or legal terms in the ticket');
   if (parsed.ok) {
     ({ category, priority, summary, confidence } = parsed);
     if (confidence < MIN_CONFIDENCE) reasons.push(`low confidence (${confidence.toFixed(2)})`);
@@ -112,7 +118,7 @@ function validate(response, prepared) {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { validate, parseClassification, KNOWLEDGE_BASE, MIN_CONFIDENCE };
+  module.exports = { validate, parseClassification, KNOWLEDGE_BASE, MIN_CONFIDENCE, SAFETY_OR_LEGAL };
 }
 
 // --- n8n entry point ---
